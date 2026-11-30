@@ -1,3 +1,22 @@
+
+async function resolveDeviceId({ device_id, ip, name } = {}) {
+  if (device_id != null && Number.isFinite(Number(device_id)) && Number(device_id) > 100) {
+    return Number(device_id);
+  }
+  if (ip) {
+    const { getDevice } = require('./get');
+    const dev = await getDevice({ ip: String(ip).trim() }).catch(() => null);
+    if (dev && dev.id) return dev.id;
+  }
+  if (name) {
+    const { listDevices } = require('./get');
+    const devs = await listDevices({ name: String(name).trim(), limit: 5 }).catch(() => []);
+    if (devs.length) return devs[0].id;
+  }
+  if (!device_id) throw new Error('device_id, ip 또는 name 중 하나는 필수입니다.');
+  return Number(device_id);
+}
+
 'use strict';
 const api = require('../api');
 
@@ -25,6 +44,9 @@ function deviceToDto(d) {
     baseCollectTemplateId: d.baseCollectTemplateId,
     telemetryTemplateId:   d.telemetryTemplateId,
     telemetryEnable:       d.telemetryEnable,
+    thresholdTemplateId:   d.thresholdTemplateId ?? null,
+    thresholdEnabled:      d.thresholdEnabled ?? false,
+    consoleEnabled:        d.consoleEnabled ?? false,
     collectorId:           d.collectorId,
     port:                  d.port ?? 0,
     protocol:              d.protocol ?? '',
@@ -61,15 +83,15 @@ async function updateDeviceField(device_id, modifyFn) {
 // 장비(Device) 수정
 // ──────────────────────────────────────────────
 
-async function updateDeviceDescription({ device_id, description } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function updateDeviceDescription({ device_id, ip, name, description } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   if (description == null) throw new Error('description은 필수입니다.');
   const d = await updateDeviceField(device_id, dto => { dto.description = description; });
   return { success: true, device_id, device_name: d.name, device_ip: d.ip, description };
 }
 
-async function toggleDeviceMonitoring({ device_id, ping_enabled, snmp_enabled } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function toggleDeviceMonitoring({ device_id, ip, name, ping_enabled, snmp_enabled } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   if (ping_enabled == null && snmp_enabled == null) {
     throw new Error('ping_enabled 또는 snmp_enabled 중 하나는 필수입니다.');
   }
@@ -91,15 +113,15 @@ async function toggleDeviceMonitoring({ device_id, ping_enabled, snmp_enabled } 
   };
 }
 
-async function setDeviceDisabled({ device_id, disabled } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function setDeviceDisabled({ device_id, ip, name, disabled } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   if (disabled == null) throw new Error('disabled(true/false)는 필수입니다.');
   const d = await updateDeviceField(device_id, dto => { dto.disabled = disabled; });
   return { success: true, device_id, device_name: d.name, device_ip: d.ip, disabled };
 }
 
-async function updateDeviceSysLocation({ device_id, sys_location } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function updateDeviceSysLocation({ device_id, ip, name, sys_location } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   if (!sys_location) throw new Error('sys_location은 필수입니다.');
   const d = await updateDeviceField(device_id, dto => {
     dto.sysLocation = sys_location;

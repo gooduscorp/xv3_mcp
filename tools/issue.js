@@ -2,17 +2,52 @@
 const api = require('../api');
 const { extractItems } = api;
 
+function defaultDateRange() {
+  const now = new Date();
+  const kstNow = new Date(now.getTime() + 9 * 3600 * 1000);
+  const kstPast = new Date(kstNow.getTime() - 7 * 86400 * 1000); // 최근 7일
+  const toStr = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+  return {
+    startTime: toStr(kstPast),
+    endTime: toStr(kstNow),
+  };
+}
+
+async function resolveDeviceId({ device_id, ip, name } = {}) {
+  if (ip) {
+    const { getDevice } = require('./get');
+    const dev = await getDevice({ ip: String(ip).trim() }).catch(() => null);
+    if (dev && dev.id) return dev.id;
+  }
+  if (!device_id && name) {
+    const { listDevices } = require('./get');
+    const devs = await listDevices({ name: String(name).trim(), limit: 5 }).catch(() => []);
+    if (devs.length) return devs[0].id;
+  }
+  return device_id;
+}
+
 // ──────────────────────────────────────────────
 // 이벤트 로그 조회 (issue-history)
 // ──────────────────────────────────────────────
-async function listEvents({ device_id, site_id, issue_type, severity, syslog_keyword, start_date, end_date, active_only, limit = 100 } = {}) {
+async function listEvents({ device_id, ip, name, site_id, issue_type, severity, syslog_keyword, start_date, end_date, active_only, limit = 100 } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   const params = { size: limit };
   if (device_id)  params.deviceIdList  = device_id;
   if (site_id)    params.siteId        = site_id;
   if (issue_type) params.issueTypeList = issue_type;
   if (severity)   params.severityList  = severity;
-  if (start_date) params.startTime     = start_date;
-  if (end_date)   params.endTime       = end_date;
+
+  if (start_date) {
+    params.startTime = start_date;
+  } else {
+    params.startTime = defaultDateRange().startTime;
+  }
+  if (end_date) {
+    params.endTime = end_date;
+  } else {
+    params.endTime = defaultDateRange().endTime;
+  }
 
   const data = await api.get('/xv3/api/issue-history', params);
   let arr = extractItems(data);
@@ -47,12 +82,21 @@ async function listEvents({ device_id, site_id, issue_type, severity, syslog_key
 // ──────────────────────────────────────────────
 // 이벤트 집계 요약 (issue-history 기반 JS 집계)
 // ──────────────────────────────────────────────
-async function getEventSummary({ device_id, site_id, start_date, end_date } = {}) {
+async function getEventSummary({ device_id, ip, name, site_id, start_date, end_date } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   const params = { size: 1000 };
   if (device_id != null) params.deviceIdList = device_id;
   if (site_id != null)   params.siteId       = site_id;
-  if (start_date)        params.startTime    = start_date;
-  if (end_date)          params.endTime      = end_date;
+  if (start_date) {
+    params.startTime = start_date;
+  } else {
+    params.startTime = defaultDateRange().startTime;
+  }
+  if (end_date) {
+    params.endTime = end_date;
+  } else {
+    params.endTime = defaultDateRange().endTime;
+  }
 
   const data = await api.get('/xv3/api/issue-history', params);
   const arr = extractItems(data);
@@ -92,7 +136,8 @@ async function getEventSummary({ device_id, site_id, start_date, end_date } = {}
 // ──────────────────────────────────────────────
 // 지속 이슈 조회 (inventory-issue-list)
 // ──────────────────────────────────────────────
-async function listPersistentIssues({ device_id, site_id, issue_type, severity, active_only = true, limit = 100 } = {}) {
+async function listPersistentIssues({ device_id, ip, name, site_id, issue_type, severity, active_only = true, limit = 100 } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   const params = { size: limit };
   if (device_id)  params.deviceId  = device_id;
   if (issue_type) params.issueType = issue_type;

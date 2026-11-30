@@ -127,7 +127,44 @@ async function parseResponse(res, method, path) {
 }
 
 /**
- * 핵심 fetch 래퍼 — 모든 요청에 X-API-KEY 헤더 및 타임아웃 적용
+ * NMS API 동시 요청 제어 큐 (동시 요청 시 NMS 서버의 401 API-Key 세션 경쟁 방지)
+ */
+class RequestQueue {
+  constructor(delayMs = 20) {
+    this.queue = [];
+    this.active = 0;
+    this.delayMs = delayMs;
+  }
+  add(fn) {
+    return new Promise((resolve, reject) => {
+      this.queue.push({ fn, resolve, reject });
+      this.process();
+    });
+  }
+  async process() {
+    if (this.active > 0 || this.queue.length === 0) return;
+    this.active++;
+    const { fn, resolve, reject } = this.queue.shift();
+    try {
+      const res = await fn();
+      resolve(res);
+    } catch (err) {
+      reject(err);
+    } finally {
+      this.active--;
+      if (this.delayMs > 0) {
+        setTimeout(() => this.process(), this.delayMs);
+      } else {
+        this.process();
+      }
+    }
+  }
+}
+
+const nmsQueue = new RequestQueue(20);
+
+/**
+ * 핵심 fetch 래퍼 — X-API-KEY 헤더, 동시성 큐 제어 및 일시적 401 재시도 적용
  */
 async function request(method, path, { params, body, timeoutMs: overrideTimeout } = {}) {
   const { baseUrl, apiKey, timeoutMs } = getConfig();
@@ -147,18 +184,38 @@ async function request(method, path, { params, body, timeoutMs: overrideTimeout 
   };
   if (body != null) options.body = JSON.stringify(body);
 
-  let res;
-  try {
-    res = await fetch(url, options);
-  } catch (err) {
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-      throw new Error(`API 요청 타임아웃 (${effectiveTimeout}ms): ${method} ${path}`);
-    }
-    const reason = err?.cause?.code || err?.message || '알 수 없는 네트워크 오류';
-    throw new Error(`API 서버 연결 실패 (${method} ${path}): ${reason}`);
-  }
+  return nmsQueue.add(async () => {
+    let lastRes = null;
+    const MAX_RETRIES = 2;
 
-  return parseResponse(res, method, path);
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      if (attempt > 0) {
+        // 일시적 401(동시 세션 경쟁) 발생 시 100ms * attempt 대기 후 재시도
+        await new Promise(r => setTimeout(r, 100 * attempt));
+      }
+
+      let res;
+      try {
+        res = await fetch(url, options);
+      } catch (err) {
+        if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+          throw new Error(`API 요청 타임아웃 (${effectiveTimeout}ms): ${method} ${path}`);
+        }
+        const reason = err?.cause?.code || err?.message || '알 수 없는 네트워크 오류';
+        throw new Error(`API 서버 연결 실패 (${method} ${path}): ${reason}`);
+      }
+
+      lastRes = res;
+      // NMS API 동시성 경쟁으로 인한 401 발생 시 재시도
+      if (res.status === 401 && attempt < MAX_RETRIES) {
+        continue;
+      }
+
+      return parseResponse(res, method, path);
+    }
+
+    return parseResponse(lastRes, method, path);
+  });
 }
 
 /** GET 요청. params: query string 객체 */

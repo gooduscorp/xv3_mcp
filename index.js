@@ -169,13 +169,14 @@ function createMcpServer() {
   // 9. 이슈/이벤트 로그 조회
   srv.tool(
     'list_issues',
-    'NMS 이슈/이벤트 로그를 조회합니다.',
+    'NMS 이슈/이벤트 로그(장애 발생 이력)를 조회합니다. "오늘 한 시간 동안 발생한 이슈", "최근 발생한 장애 목록" 등의 요청에 사용하세요. 특정 기간의 전체 이슈를 확인할 때는 severity를 지정하지 마세요 (전체 심각도가 한 번에 조회됩니다).',
     {
-      device_id:   z.number().optional().describe('장비 ID로 필터'),
-      severity:    z.number().optional().describe('심각도 ID (1=Critical, 2=Major, 3=Minor, 4=Warning, 5=Info)'),
-      issue_type:  z.string().optional().describe('이슈 유형 코드 (A=TempFault, C=Threshold, P=Ping, S=Snmp 등)'),
-      start_date:  z.string().optional().describe('시작 일시 (예: 2025-01-01 00:00:00)'),
-      end_date:    z.string().optional().describe('종료 일시'),
+      device_id:   z.number().optional().describe('장비 ID로 필터 (모르면 비우고 ip 사용 가능)'),
+      ip:          z.string().optional().describe('장비 IP 주소 (예: 10.20.5.21). device_id 대신 사용 가능'),
+      severity:    z.number().optional().describe('심각도 ID (1=Critical, 2=Major, 3=Minor, 4=Warning, 5=Info). 미지정 시 전체 심각도 조회'),
+      issue_type:  z.string().optional().describe('이슈 유형 코드 (A=TempFault, C=Threshold, P=Ping, S=Snmp, L=L4/L7 등). 미지정 시 전체 유형 조회'),
+      start_date:  z.string().optional().describe('조회 시작 일시 (예: 2026-11-27 12:40:00 또는 ISO 포맷)'),
+      end_date:    z.string().optional().describe('조회 종료 일시 (예: 2026-11-27 13:40:00 또는 ISO 포맷)'),
       active_only: z.boolean().optional().describe('현재 활성 이슈만 조회 (end_date가 없는 것)'),
       limit:       z.number().optional().default(100).describe('최대 반환 건수'),
     },
@@ -318,9 +319,11 @@ function createMcpServer() {
   // 21. 장비 설정 백업 조회
   srv.tool(
     'get_device_config',
-    '장비의 설정 백업(Config) 데이터를 조회합니다.',
+    '장비의 설정 백업(Config, 러닝 컨피그) 데이터를 조회합니다. 최신 백업된 running-config 원문을 확인할 수 있습니다. 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id: z.number().describe('장비 ID'),
+      ip:        z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id: z.number().optional().describe('장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:      z.string().optional().describe('장비 이름/호스트명'),
     },
     async (args) => {
       try { return ok(await get.getDeviceConfig(args)); } catch (e) { return err(e); }
@@ -330,9 +333,11 @@ function createMcpServer() {
   // 22. 설정 수집 이력 조회
   srv.tool(
     'get_config_history',
-    '장비의 설정 수집 이력을 조회합니다.',
+    '장비의 설정(Config) 수집 및 백업 변경 이력을 조회합니다. 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id: z.number().describe('장비 ID'),
+      ip:        z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id: z.number().optional().describe('장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:      z.string().optional().describe('장비 이름/호스트명'),
       limit:     z.number().optional().default(20).describe('최대 반환 건수'),
     },
     async (args) => {
@@ -393,9 +398,11 @@ function createMcpServer() {
   // 27. 장비 설명 수정
   srv.tool(
     'update_device_description',
-    '장비의 설명(description) 필드를 수정합니다.',
+    '장비의 설명(description) 필드를 수정합니다. (쓰기·변경 작업 — 사용자 승인 후 실행) 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id:   z.number().describe('수정할 장비 ID'),
+      ip:          z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id:   z.number().optional().describe('수정할 장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:        z.string().optional().describe('장비 이름/호스트명'),
       description: z.string().describe('새 설명 텍스트'),
     },
     async (args) => {
@@ -406,9 +413,11 @@ function createMcpServer() {
   // 28. 모니터링 활성화/비활성화
   srv.tool(
     'toggle_device_monitoring',
-    '장비의 Ping 또는 SNMP 모니터링을 활성화/비활성화합니다.',
+    '장비의 Ping 또는 SNMP 모니터링을 활성화/비활성화합니다. (쓰기·변경 작업 — 사용자 승인 후 실행) 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id:    z.number().describe('장비 ID'),
+      ip:           z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id:    z.number().optional().describe('장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:         z.string().optional().describe('장비 이름/호스트명'),
       ping_enabled: z.boolean().optional().describe('Ping 모니터링 활성화 여부'),
       snmp_enabled: z.boolean().optional().describe('SNMP 모니터링 활성화 여부'),
     },
@@ -420,9 +429,11 @@ function createMcpServer() {
   // 29. 장비 활성/비활성 처리
   srv.tool(
     'set_device_disabled',
-    '장비를 활성화 또는 비활성화합니다.',
+    '장비를 활성화 또는 비활성화합니다. (쓰기·변경 작업 — 사용자 승인 후 실행) 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id: z.number().describe('장비 ID'),
+      ip:        z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id: z.number().optional().describe('장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:      z.string().optional().describe('장비 이름/호스트명'),
       disabled:  z.boolean().describe('비활성화 여부 (true=비활성, false=활성)'),
     },
     async (args) => {
@@ -433,10 +444,12 @@ function createMcpServer() {
   // 30. 장비 위치 수정
   srv.tool(
     'update_device_sys_location',
-    '장비의 sysLocation(물리적 위치) 정보를 수정합니다.',
+    '장비의 sysLocation(물리적 위치) 정보를 수정합니다. (쓰기·변경 작업 — 사용자 승인 후 실행) 장비 ID를 모르면 device_id 대신 ip 주소를 전달하세요.',
     {
-      device_id:    z.number().describe('장비 ID'),
-      sys_location: z.string().describe('새 위치 정보 (예: B1F_SERVER_ROOM)'),
+      ip:           z.string().optional().describe('장비 IP 주소 (예: "10.20.5.21"). device_id를 모를 때 필수 사용.'),
+      device_id:    z.number().optional().describe('장비 ID. 모르는 경우 지정하지 마세요.'),
+      name:         z.string().optional().describe('장비 이름/호스트명'),
+      sys_location: z.string().describe('새 위치 정보 (예: "부평 전산실 3F")'),
     },
     async (args) => {
       try { return ok(await set.updateDeviceSysLocation(args)); } catch (e) { return err(e); }
@@ -555,9 +568,11 @@ function createMcpServer() {
   srv.tool(
     'get_perf_device',
     '장비 단위 성능 시계열 데이터를 조회합니다. CPU사용률(1), Memory사용률(2), 장비온도(9), 응답속도(10) 등 장비 전체 단위로 수집되는 항목에 사용합니다. ' +
-    '"특정 장비의 CPU 추이", "장비 메모리 그래프", "어제 CPU 사용률 보여줘" 등의 요청에 사용하세요.',
+    '"특정 장비의 CPU 추이", "장비 메모리 그래프", "어제 CPU 사용률 보여줘" 등의 요청에 사용하세요. 장비 IP만 알 때는 device_id를 추측하지 말고 ip를 넘기세요.',
     {
-      device_id:       z.number().describe('장비 ID (필수)'),
+      device_id:       z.number().optional().describe('장비 ID (모르면 비우고 ip 또는 name 사용)'),
+      ip:              z.string().optional().describe('장비 IP 주소 (예: 10.20.5.21). device_id 대신 사용 가능'),
+      name:            z.string().optional().describe('장비명. device_id 대신 사용 가능'),
       collect_item_id: z.number().optional().describe('수집 항목 ID (생략 시 전체 장비 레벨 항목 반환). CPU=1, Memory=2, 온도=9, 응답속도=10'),
       granularity:     z.enum(['10min','hourly','daily','monthly']).optional().default('hourly').describe('집계 단위 (기본: hourly)'),
       from:            z.string().optional().describe('조회 시작 일시 (예: 2026-05-01 00:00:00)'),
@@ -572,13 +587,16 @@ function createMcpServer() {
   // 40. 인터페이스 레벨 성능 시계열 조회
   srv.tool(
     'get_perf_interface',
-    '장비 인터페이스(포트) 단위 성능 시계열 데이터를 조회합니다. 회선사용량 bps(3/4), 회선사용률 Util(5/6), 패킷처리량 PPS(7/8) 등 포트별 항목에 사용합니다. ' +
-    '"포트 트래픽 추이", "회선 사용량 그래프", "특정 인터페이스 bps 보여줘" 등의 요청에 사용하세요.',
+    '장비 인터페이스(포트) 단위 성능 시계열 데이터를 조회합니다. 회선사용량 In bps(3) / Out bps(4), 회선사용률 In Util(5) / Out Util(6), 패킷처리량 PPS(7/8) 등 포트별 항목에 사용합니다. ' +
+    '"10.20.5.21 장비 Gi0/1 포트 bps 보여줘", "특정 회선 사용량", "포트 트래픽 추이" 등의 요청에 사용하세요. ' +
+    'device_id를 모를 때는 ip 또는 name을 전달하세요.',
     {
-      device_id:       z.number().describe('장비 ID (필수)'),
-      interface_id:    z.number().optional().describe('인터페이스 ifIndex (생략 시 전체 포트). collect_interface.interface_id 값'),
+      device_id:       z.number().optional().describe('장비 ID (모르면 비우고 ip 또는 name 사용)'),
+      ip:              z.string().optional().describe('장비 IP 주소 (예: 10.20.5.21). device_id 대신 사용 가능'),
+      name:            z.string().optional().describe('장비명. device_id 대신 사용 가능'),
+      interface_id:    z.number().optional().describe('인터페이스 ifIndex (생략 시 if_name으로 자동 매칭). collect_interface.interface_id 값'),
       collect_item_id: z.number().optional().describe('수집 항목 ID. In bps=3, Out bps=4, In Util=5, Out Util=6, Out PPS=7, In PPS=8'),
-      if_name:         z.string().optional().describe('인터페이스 이름 부분 검색 (예: Gi1/0/1)'),
+      if_name:         z.string().optional().describe('인터페이스 이름 (예: Gi0/1)'),
       granularity:     z.enum(['10min','hourly','daily','monthly']).optional().default('hourly').describe('집계 단위 (기본: hourly)'),
       from:            z.string().optional().describe('조회 시작 일시'),
       to:              z.string().optional().describe('조회 종료 일시'),
@@ -592,19 +610,21 @@ function createMcpServer() {
   // 41. Top-N 성능 조회
   srv.tool(
     'get_perf_topn',
-    'CPU/메모리/회선사용률 등 성능 항목 기준으로 상위 N개 장비 또는 인터페이스를 조회합니다. ' +
-    '"CPU 높은 장비 TOP 5", "메모리 많이 쓰는 장비", "회선 사용량 많은 포트", "성능 순위", "Top N 조회", "성능 top3 조회해줘" 등의 요청에 사용하세요. ' +
-    'collect_item_id 미지정 시 CPU(1) 기준으로 조회합니다. ' +
-    'device_id 없이 호출하면 전체(또는 사이트) 장비 Top N, device_id 지정 시 해당 장비의 인터페이스 Top N을 반환합니다.',
+    'CPU/메모리/회선사용량(bps)/회선사용률 등 성능 항목 기준으로 상위 N개 장비 또는 인터페이스를 조회합니다. ' +
+    '"10.20.5.21 장비에서 in bps가 가장 높은 회선은 어떤거야?", "트래픽 가장 높은 포트", "CPU 높은 장비 TOP 5", "메모리 많이 쓰는 장비" 등의 요청에 사용하세요. ' +
+    '특정 장비의 회선/포트 순위를 조회할 때는 ip(또는 device_id)와 함께 collect_item_id(In bps=3, Out bps=4)를 지정하세요. "가장 높은 회선 하나"는 n=1로 지정하세요. ' +
+    '장비 미지정 시 전체(또는 사이트) 장비 Top N을 반환합니다.',
     {
-      collect_item_id: z.number().optional().default(1).describe('수집 항목 ID (기본값 1=CPU). CPU=1, Memory=2, In bps=3, Out bps=4, In Util=5, Out Util=6, 온도=9, 응답속도=10. 항목 전체 목록은 list_collect_items 참고'),
+      collect_item_id: z.number().optional().default(1).describe('수집 항목 ID. CPU=1, Memory=2, In bps=3, Out bps=4, In Util=5, Out Util=6, 온도=9, 응답속도=10. 기본값 1(CPU). 회선 트래픽(in bps) 요청 시 3 지정'),
       granularity:     z.enum(['10min','hourly','daily','monthly']).optional().default('hourly').describe('집계 단위 (기본: hourly)'),
       from:            z.string().optional().describe('조회 시작 일시'),
       to:              z.string().optional().describe('조회 종료 일시'),
-      n:               z.number().optional().default(10).describe('상위 N개 (기본 10). "top3", "상위 5개" 요청 시 해당 숫자로 지정'),
+      n:               z.number().optional().default(10).describe('상위 N개 (기본 10). "가장 높은 회선" 요청 시 1, "top3" 요청 시 3으로 지정'),
       value_type:      z.enum(['avg','max']).optional().default('avg').describe('순위 기준 (avg=평균, max=최대. 기본 avg)'),
-      site_id:         z.number().optional().describe('사이트 필터 (device_id 없을 때 사용 가능)'),
-      device_id:       z.number().optional().describe('지정 시 해당 장비의 인터페이스 Top N 반환. 미지정 시 전체 장비 Top N'),
+      site_id:         z.number().optional().describe('사이트 필터 (전체 장비 대상 조회 시 사용)'),
+      device_id:       z.number().optional().describe('지정 시 해당 장비의 인터페이스 Top N 반환 (모르면 비우고 ip 사용)'),
+      ip:              z.string().optional().describe('특정 장비의 인터페이스 Top N을 볼 때 장비 IP 주소 (예: 10.20.5.21)'),
+      name:            z.string().optional().describe('특정 장비의 인터페이스 Top N을 볼 때 장비명'),
     },
     async (args) => {
       try { return ok(await perf.getPerfTopN(args)); } catch (e) { return err(e); }
@@ -618,17 +638,19 @@ function createMcpServer() {
   // 42. 이벤트 로그 조회
   srv.tool(
     'list_events',
-    'xv3_issue DB의 이벤트 로그를 조회합니다. Syslog(S), Threshold(C), Ping(P) 등 모든 이벤트 유형을 포함합니다. ' +
-    '날짜 범위에 따라 월별 파티션 테이블(issue_log_YYYYMM)을 자동 선택하며, active_only=true 시 issue_log_persist(현재 진행 중인 이벤트)만 조회합니다. ' +
-    '날짜 미지정 시 이번 달 + 장기 진행 이슈를 함께 반환합니다.',
+    '장비 및 시스템의 이벤트 로그(Syslog, Threshold, PortStatus, MAC Flapping 등)를 조회합니다. ' +
+    '"10.20.5.21 장비에서 최근 발생한 이벤트나 알람 확인해줘", "최근 발생한 이벤트", "장비 이벤트 로그" 등의 요청에 사용하세요. ' +
+    '장비 IP를 알 때는 device_id를 임의로 넣지 말고 ip 파라미터(예: "10.20.5.21")에 전달하세요. 날짜 미지정 시 최근 7일간의 이벤트가 자동 조회됩니다.',
     {
-      device_id:       z.number().optional().describe('장비 ID로 필터'),
+      device_id:       z.number().optional().describe('장비 ID로 필터 (모르면 비우고 ip 사용 가능)'),
+      ip:              z.string().optional().describe('장비 IP 주소 (예: 10.20.5.21). device_id 대신 사용 가능'),
+      name:            z.string().optional().describe('장비명. device_id 대신 사용 가능'),
       site_id:         z.number().optional().describe('사이트 ID로 필터'),
       issue_type:      z.enum(['S','C','P','A','F','I','M','N','E','O','R','W']).optional().describe('이벤트 유형 코드 (S=Syslog, C=Threshold, P=Ping, A=TempFault, F=FAN, I=PortStatus, M=SystemEvent 등)'),
       severity:        z.number().optional().describe('심각도 (1=Critical, 2=Major, 3=Minor, 4=Warning, 5=Normal)'),
       syslog_keyword:  z.string().optional().describe('Syslog Facility-Severity 코드 부분 검색 (예: "5-4" = Notification/Warning, "5-3" = Notification/Error)'),
-      start_date:      z.string().optional().describe('조회 시작 일시 (예: 2026-05-01 00:00:00)'),
-      end_date:        z.string().optional().describe('조회 종료 일시 (예: 2026-05-12 23:59:59)'),
+      start_date:      z.string().optional().describe('조회 시작 일시 (예: 2026-11-20 00:00:00). 미지정 시 최근 7일 기준 자동 설정'),
+      end_date:        z.string().optional().describe('조회 종료 일시 (예: 2026-11-27 23:59:59). 미지정 시 현재 기준 자동 설정'),
       active_only:     z.boolean().optional().describe('미종료 이벤트만 조회 (end_date IS NULL)'),
       limit:           z.number().optional().default(100).describe('최대 반환 건수 (기본 100)'),
     },
@@ -640,12 +662,14 @@ function createMcpServer() {
   // 43. 이벤트 집계 요약
   srv.tool(
     'get_event_summary',
-    'xv3_issue DB 이벤트를 이벤트 유형별·심각도별로 집계합니다. 날짜 범위에 따라 월별 파티션 테이블을 자동 선택합니다. 전체 이벤트 현황 파악에 사용하세요.',
+    'xv3_issue DB 이벤트를 이벤트 유형별·심각도별로 집계합니다. 전체 이벤트 현황 파악에 사용하세요.',
     {
-      device_id:  z.number().optional().describe('특정 장비로 범위 제한'),
+      device_id:  z.number().optional().describe('특정 장비로 범위 제한 (모르면 비우고 ip 사용 가능)'),
+      ip:         z.string().optional().describe('장비 IP 주소 (예: 10.20.5.21). device_id 대신 사용 가능'),
+      name:       z.string().optional().describe('장비명. device_id 대신 사용 가능'),
       site_id:    z.number().optional().describe('특정 사이트로 범위 제한'),
-      start_date: z.string().optional().describe('집계 시작 일시'),
-      end_date:   z.string().optional().describe('집계 종료 일시'),
+      start_date: z.string().optional().describe('집계 시작 일시 (미지정 시 최근 7일)'),
+      end_date:   z.string().optional().describe('집계 종료 일시 (미지정 시 현재)'),
     },
     async (args) => {
       try { return ok(await issue.getEventSummary(args)); } catch (e) { return err(e); }

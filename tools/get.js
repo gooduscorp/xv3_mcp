@@ -9,13 +9,33 @@ const { extractItems } = api;
 async function listDevices({ site_id, status, vendor, device_type_id, group_id, disabled, name, site_name, limit = 100 } = {}) {
   // GET /xv3/api/device-all-list: siteId, keyword 지원
   // status/disabled 필드는 API 응답에 없어 JS-side 필터 불가 (향후 API 개선 필요)
-  const params = {};
-  if (site_id != null) params.siteId = site_id;
-  if (name)            params.keyword = name;
-  else if (site_name)  params.keyword = site_name;
+  let siteIds = site_id != null ? [site_id] : null;
+  if (siteIds == null && site_name) {
+    const sites = extractItems(await listSites());
+    const q = String(site_name).trim().toLowerCase();
+    const matched = sites.filter(
+      s => (s.name || '').toLowerCase().includes(q) || (s.siteCode || '').toLowerCase().includes(q)
+    );
+    if (!matched.length) return [];
+    siteIds = matched.map(s => s.id);
+  }
 
-  const data = await api.get('/xv3/api/device-all-list', params);
-  let arr = Array.isArray(data) ? data : [];
+  let arr = [];
+  if (siteIds) {
+    const batches = await Promise.all(
+      siteIds.map(sid => {
+        const params = { siteId: sid };
+        if (name) params.keyword = name;
+        return api.get('/xv3/api/device-all-list', params).then(d => (Array.isArray(d) ? d : []));
+      })
+    );
+    arr = batches.flat();
+  } else {
+    const params = {};
+    if (name) params.keyword = name;
+    const data = await api.get('/xv3/api/device-all-list', params);
+    arr = Array.isArray(data) ? data : [];
+  }
 
   if (vendor)                 arr = arr.filter(d => d.vendor?.includes(vendor));
   if (device_type_id != null) arr = arr.filter(d => d.deviceTypeId === device_type_id);
@@ -76,8 +96,25 @@ function normalizeDevice(d) {
   };
 }
 
-async function getDeviceInterfaces({ device_id, admin_status, oper_status } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+
+async function resolveDeviceId({ device_id, ip, name } = {}) {
+  if (device_id != null && Number.isFinite(Number(device_id)) && Number(device_id) > 100) {
+    return Number(device_id);
+  }
+  if (ip) {
+    const dev = await getDevice({ ip: String(ip).trim() }).catch(() => null);
+    if (dev && dev.id) return dev.id;
+  }
+  if (name) {
+    const devs = await listDevices({ name: String(name).trim(), limit: 5 }).catch(() => []);
+    if (devs.length) return devs[0].id;
+  }
+  if (!device_id) throw new Error('device_id, ip 또는 name 중 하나는 필수입니다.');
+  return Number(device_id);
+}
+
+async function getDeviceInterfaces({ device_id, ip, name, admin_status, oper_status } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
 
   const data = await api.get('/xv3/api/device-interface', { deviceId: device_id });
   let arr = Array.isArray(data) ? data : [];
@@ -187,8 +224,8 @@ async function listDeviceInterfaceSummary({
   return summaries;
 }
 
-async function getDeviceIpAddresses({ device_id } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function getDeviceIpAddresses({ device_id, ip, name } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   const data = await api.get(`/xv3/api/interface-ip/${device_id}`, { parentId: device_id });
   return extractItems(data).map(ip => ({
     id:             ip.id,
@@ -203,13 +240,23 @@ async function getDeviceIpAddresses({ device_id } = {}) {
   }));
 }
 
-async function getDeviceCamTable({ device_id, interface_id, mac, ip, limit = 200 } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function getDeviceCamTable({ device_id, ip, name, interface_id, mac, target_ip, limit = 200 } = {}) {
+  // target_ip가 없는데 ip가 들어왔고 device_id가 없으면 장비 IP로 해석
+  if (!device_id && ip && !target_ip) {
+    try {
+      device_id = await resolveDeviceId({ ip, name });
+    } catch (_) {
+      device_id = null;
+    }
+  } else if (!device_id && name) {
+    device_id = await resolveDeviceId({ name });
+  }
+  if (!device_id) throw new Error('device_id, ip 또는 name 중 하나는 필수입니다.');
 
   const params = { deviceId: device_id, size: limit };
   if (interface_id != null) params.interfaceId = interface_id;
   if (mac)                  params.mac = mac;
-  if (ip)                   params.ip = ip;
+  if (target_ip)            params.ip = target_ip;
 
   const data = await api.get('/xv3/api/interface-arp', params);
   return extractItems(data).map(r => ({
@@ -265,7 +312,11 @@ async function listAlarms({ device_ip, device_name, start_date, end_date, limit 
   return arr.slice(0, Number(limit));
 }
 
-async function listIssues({ device_id, severity, issue_type, start_date, end_date, active_only, limit = 100 } = {}) {
+async function listIssues({ device_id, ip, severity, issue_type, start_date, end_date, active_only, limit = 100 } = {}) {
+  if (!device_id && ip) {
+    const dev = await getDevice({ ip }).catch(() => null);
+    if (dev && dev.id) device_id = dev.id;
+  }
   const params = { size: limit };
   if (device_id)  params.deviceIdList = device_id;
   if (severity)   params.severityList = severity;
@@ -413,26 +464,44 @@ async function listTopologyMaps({ site_id } = {}) {
   if (site_id != null) params.siteId = site_id;
   try {
     const data = await api.get('/xv3/api/topology', params);
-    return Array.isArray(data) ? data : (data ? [data] : []);
-  } catch (e) {
-    // 토폴로지 미설정 시 서버 NPE 발생 가능 → 빈 배열 반환
-    if (e.message?.includes('500') || e.message?.includes('NullPointerException')) return [];
-    throw e;
-  }
+    const arr = Array.isArray(data) ? data : (data ? [data] : []);
+    if (arr.length > 0) return arr;
+  } catch (_) {}
+
+  // 백엔드 GET /topology NPE 발생 시 sites 목록 기반 가상 토폴로지 맵 목록 제공
+  const sites = await listSites().catch(() => []);
+  return sites.map(s => ({
+    id: s.id,
+    map_id: s.id,
+    name: `${s.name} 토폴로지`,
+    siteId: s.id,
+    siteName: s.name,
+    description: s.description || `${s.name} 기본 토폴로지 맵`,
+  }));
 }
 
-async function getTopologyNodes({ map_id } = {}) {
-  if (!map_id) throw new Error('map_id는 필수입니다.');
-  // topology/xy는 siteId 기반 → 먼저 map→siteId 조회
-  const maps = await listTopologyMaps();
-  const target = maps.find(m => m.id === map_id);
-  if (!target) throw new Error(`map_id ${map_id}를 찾을 수 없습니다.`);
+async function getTopologyNodes({ map_id, site_id, device_id, ip, name } = {}) {
+  let targetSiteId = site_id;
+  if (targetSiteId == null && map_id != null) {
+    const maps = await listTopologyMaps();
+    const target = maps.find(m => m.id === map_id);
+    if (target) targetSiteId = target.siteId;
+  }
+  if (targetSiteId == null) targetSiteId = 1;
 
-  const data = await api.get('/xv3/api/topology/xy', { siteId: target.siteId });
-  const nodes = data?.topologyData?.nodes ?? [];
+  const data = await api.get('/xv3/api/topology/xy', { siteId: targetSiteId });
+  let nodes = data?.topologyData?.nodes ?? [];
+
+  if (ip || name || device_id) {
+    const targetDevId = await resolveDeviceId({ device_id, ip, name }).catch(() => null);
+    if (targetDevId != null) {
+      nodes = nodes.filter(n => n.id === targetDevId || n.device_id === targetDevId || n.ip === ip);
+    }
+  }
+
   return nodes.map(n => ({
     id:          n.node_id ?? n.id,
-    map_id:      n.map_id ?? map_id,
+    map_id:      n.map_id ?? map_id ?? targetSiteId,
     device_id:   n.id,
     device_name: n.name,
     device_ip:   n.ip,
@@ -440,31 +509,35 @@ async function getTopologyNodes({ map_id } = {}) {
     x:           n.x,
     y:           n.y,
     description: n.description,
-    site_id:     n.site_id,
+    site_id:     n.site_id ?? targetSiteId,
   }));
 }
 
-async function getTopologyLinks({ map_id, site_id } = {}) {
+async function getTopologyLinks({ map_id, site_id, device_id, ip, name } = {}) {
   let targetSiteId = site_id;
-
   if (targetSiteId == null && map_id != null) {
     const maps = await listTopologyMaps();
     const target = maps.find(m => m.id === map_id);
-    if (!target) throw new Error(`map_id ${map_id}를 찾을 수 없습니다.`);
-    targetSiteId = target.siteId;
+    if (target) targetSiteId = target.siteId;
+  }
+  if (targetSiteId == null) targetSiteId = 1;
+
+  const data = await api.get('/xv3/api/topology/xy', { siteId: targetSiteId });
+  let links = data?.topologyData?.links ?? [];
+
+  if (ip || name || device_id) {
+    const targetDevId = await resolveDeviceId({ device_id, ip, name }).catch(() => null);
+    if (targetDevId != null) {
+      links = links.filter(l => l.source === targetDevId || l.target === targetDevId);
+    }
   }
 
-  const params = {};
-  if (targetSiteId != null) params.siteId = targetSiteId;
-  const data = await api.get('/xv3/api/topology/xy', params);
-  const links = data?.topologyData?.links ?? [];
   return links.map(l => ({
     id:        l.id,
-    site_id:   l.site_id,
+    site_id:   l.site_id ?? targetSiteId,
     source:    l.source,
     target:    l.target,
     thickness: l.thickness,
-    color:     l.color,
   }));
 }
 
@@ -476,13 +549,13 @@ async function listCollectors() {
   return api.get('/xv3/api/collector-all');
 }
 
-async function getDeviceConfig({ device_id } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function getDeviceConfig({ device_id, ip, name } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   return api.get(`/xv3/api/config-data/${device_id}`);
 }
 
-async function getConfigHistory({ device_id, limit = 20 } = {}) {
-  if (!device_id) throw new Error('device_id는 필수입니다.');
+async function getConfigHistory({ device_id, ip, name, limit = 20 } = {}) {
+  device_id = await resolveDeviceId({ device_id, ip, name });
   const data = await api.get('/xv3/api/config-backup-history', { deviceId: device_id, size: limit });
   return extractItems(data);
 }

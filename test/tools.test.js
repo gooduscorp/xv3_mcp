@@ -118,7 +118,7 @@ describe('MCP tools (REST API integration)', () => {
   it('perf.getPerfInterface handles HashMap object responses safely', async () => {
     global.fetch = async () => mockJson({});
     const res = await perfTools.getPerfInterface({ device_id: 1, collect_item_id: 3, if_name: 'Gi1/0/1' });
-    assert.deepEqual(res, {});
+    assert.deepEqual(res, []);
   });
 
   it('issue.getEventSummary aggregates issue-history by type and severity', async () => {
@@ -147,6 +147,43 @@ describe('MCP tools (REST API integration)', () => {
     await assert.rejects(() => setTools.closeIssue(), /close_issue/);
     await assert.rejects(() => setTools.createTopologyLink(), /create_topology_link/);
     await assert.rejects(() => setTools.deleteTopologyLink(), /delete_topology_link/);
-    await assert.rejects(() => perfTools.getPerfTopN(), /get_perf_topn/);
+  });
+
+  it('perf.getPerfTopN ranks devices by latest/max performance value', async () => {
+    global.fetch = async (url) => {
+      if (url.includes('/device-all-list')) {
+        return mockJson([
+          { id: 1, siteId: 1, siteName: 'S1', name: 'SW1', ip: '1.1.1.1' },
+          { id: 2, siteId: 1, siteName: 'S1', name: 'SW2', ip: '1.1.1.2' },
+        ]);
+      }
+      if (url.includes('/perf-raw')) return mockJson({});
+      if (url.includes('deviceId=1')) return mockJson([{ avgValue: 12, maxValue: 20, insertDate: '2026-11-26 23:59' }]);
+      if (url.includes('deviceId=2')) return mockJson([{ avgValue: 45, maxValue: 60, insertDate: '2026-11-26 23:59' }]);
+      return mockJson([]);
+    };
+    const top = await perfTools.getPerfTopN({ collect_item_id: 1, n: 1 });
+    assert.equal(top.length, 1);
+    assert.equal(top[0].device_id, 2);
+    assert.equal(top[0].rank, 1);
+  });
+
+  it('perf.getPerfTopN ranks interfaces when device_id or ip is specified', async () => {
+    global.fetch = async (url) => {
+      if (url.includes('/device-interface')) {
+        return mockJson([
+          { id: 101, deviceId: 10003, interfaceId: 10101, name: 'Gi0/1', description: 'Port 1' },
+          { id: 102, deviceId: 10003, interfaceId: 10102, name: 'Gi0/2', description: 'Port 2' },
+        ]);
+      }
+      if (url.includes('interfaceId=10101')) return mockJson([{ avgValue: 1000, maxValue: 5000, insertDate: '2026-11-26 23:59' }]);
+      if (url.includes('interfaceId=10102')) return mockJson([{ avgValue: 8000, maxValue: 9000, insertDate: '2026-11-26 23:59' }]);
+      return mockJson([]);
+    };
+    const top = await perfTools.getPerfTopN({ device_id: 10003, collect_item_id: 3, n: 1 });
+    assert.equal(top.length, 1);
+    assert.equal(top[0].interface, 'Gi0/2');
+    assert.equal(top[0].avg_value, 8000);
+    assert.equal(top[0].rank, 1);
   });
 });
